@@ -35,16 +35,16 @@ jobs:
             onnx-community/siglip2-base-patch16-224-ONNX \
             onnx-community/siglip2-base-patch16-256-ONNX \
             google/siglip2-base-patch16-224
-          echo "## ONNX Runtime releases"
-          gh release list -R microsoft/onnxruntime -L 5
-          gh release view -R microsoft/onnxruntime --json tagName,assets -q '.tagName, (.assets[] | select(.name|test("win-x64|linux-x64")) | "  " + .name + " " + ((.size/1e6)|tostring) + " MB")'
+          echo "## ONNX Runtime latest release"
+          curl -s https://api.github.com/repos/microsoft/onnxruntime/releases/latest | python -c "import json,sys; r=json.load(sys.stdin); print(r['tag_name']); [print(' ', a['name'], round(a['size']/1e6,1), 'MB') for a in r['assets'] if 'x64' in a['name'] and ('win' in a['name'] or 'linux' in a['name'])]"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Publish
         if: inputs.mode == 'publish'
         run: |
-          pip install --quiet safetensors numpy huggingface_hub
           python scripts/publish.py out
-          gh release create "${{ inputs.tag }}" out/* --title "AI packs ${{ inputs.tag }}" --notes-file out/NOTES.md
+          mv out/NOTES.md notes.md
+          gh release create "${{ inputs.tag }}" out/* --title "AI packs ${{ inputs.tag }}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
