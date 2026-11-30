@@ -9,7 +9,6 @@ import json
 import os
 import struct
 import sys
-import tarfile
 import urllib.request
 import zipfile
 
@@ -124,32 +123,23 @@ def main():
             "bytes": sum(f["size"] for r, f in files.items()),
         }
 
-    # ONNX Runtime, from Microsoft's latest release.
-    rel = json.loads(get("https://api.github.com/repos/microsoft/onnxruntime/releases/latest"))
-    version = rel["tag_name"].lstrip("v")
-    assets = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+    # ONNX Runtime, from Microsoft's official NuGet package (latest stable).
+    versions = json.loads(get("https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/index.json"))["versions"]
+    version = [v for v in versions if "-" not in v][-1]
+    pkg = zipfile.ZipFile(io.BytesIO(get(f"https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/{version}/microsoft.ml.onnxruntime.{version}.nupkg")))
+    names = pkg.namelist()
     targets = {
-        "win-x64": (f"onnxruntime-win-x64-{version}.zip", f"onnxruntime-win-x64-{version}/lib/onnxruntime.dll", "onnxruntime-win-x64.dll"),
-        "linux-x64": (f"onnxruntime-linux-x64-{version}.tgz", f"onnxruntime-linux-x64-{version}/lib/libonnxruntime.so.{version}", "libonnxruntime-linux-x64.so"),
+        "win-x64": ("runtimes/win-x64/native/onnxruntime.dll", "onnxruntime-win-x64.dll"),
+        "linux-x64": ("runtimes/linux-x64/native/libonnxruntime.so", "libonnxruntime-linux-x64.so"),
     }
-    license_saved = False
-    for plat, (archive, inner, name) in targets.items():
-        data = get(assets[archive])
-        if archive.endswith(".zip"):
-            z = zipfile.ZipFile(io.BytesIO(data))
-            blob = z.read(inner)
-            lic = z.read(f"onnxruntime-win-x64-{version}/LICENSE")
-        else:
-            t = tarfile.open(fileobj=io.BytesIO(data))
-            blob = t.extractfile(inner).read()
-            lic = None
-        open(os.path.join(OUT, name), "wb").write(blob)
+    for plat, (inner, name) in targets.items():
+        open(os.path.join(OUT, name), "wb").write(pkg.read(inner))
         size, sha = describe(os.path.join(OUT, name))
         manifest["runtime"][plat] = {"version": version, "name": name, "url": asset_url(name), "size": size, "sha256": sha}
-        if lic and not license_saved:
-            open(os.path.join(OUT, "onnxruntime-LICENSE.txt"), "wb").write(lic)
-            license_saved = True
         print(f"{name}: ONNX Runtime {version}, {size / 1e6:.1f} MB")
+    lic = next((n for n in names if n.upper().endswith("LICENSE.TXT") or n.upper() == "LICENSE"), None)
+    if lic:
+        open(os.path.join(OUT, "onnxruntime-LICENSE.txt"), "wb").write(pkg.read(lic))
 
     json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"), indent=2)
     lines = [f"# AI packs {TAG}", ""]
