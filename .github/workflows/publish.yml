@@ -14,6 +14,12 @@ on:
       tag:
         description: release tag (publish)
         default: v1
+      repos:
+        description: Hugging Face repos to list (inspect), space separated
+        default: ""
+      show:
+        description: small files to print (inspect), space separated repo:path
+        default: ""
 
 permissions:
   contents: write
@@ -26,8 +32,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Inspect (given repos)
+        if: inputs.mode == 'inspect' && inputs.repos != ''
+        run: |
+          python scripts/inspect.py ${{ inputs.repos }}
+          for f in ${{ inputs.show }}; do echo "## $f"; curl -sL "https://huggingface.co/${f%%:*}/resolve/main/${f#*:}" | head -c 4000; echo; done
+          for p in microsoft.ml.onnxruntime.directml microsoft.ai.directml; do echo "## nuget $p"; curl -s https://api.nuget.org/v3-flatcontainer/$p/index.json | python -c "import json,sys; v=[x for x in json.load(sys.stdin)['versions'] if '-' not in x]; print(v[-3:])"; done
       - name: Inspect
-        if: inputs.mode == 'inspect'
+        if: inputs.mode == 'inspect' && inputs.repos == ''
         run: |
           python scripts/inspect.py \
             Xenova/siglip-base-patch16-224 \
