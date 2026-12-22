@@ -58,8 +58,8 @@ DESCRIBER = {
         "vision": "vision_encoder",
         "embed": "embed_tokens",
         "encoder": "encoder_model",
-        "decoder": "decoder_model",
-        "decoder-past": "decoder_with_past_model",
+        # The merged decoder: the "with past" export there has a fixed length of 16.
+        "decoder": "decoder_model_merged",
     },
     "sets": {"cpu": "_quantized", "gpu": ""},
 }
