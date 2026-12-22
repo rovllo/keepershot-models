@@ -48,6 +48,31 @@ PACKS = {
 }
 
 
+# Photo descriptions: Florence-2 base (MIT), as five ONNX models plus the tokenizer.
+# "cpu" is the 8-bit set (small, fast on a processor); "gpu" the full-precision set
+# for DirectML, which runs 8-bit models poorly.
+DESCRIBER = {
+    "model": "microsoft/Florence-2-base-ft",
+    "onnx": "onnx-community/Florence-2-base-ft",
+    "roles": {
+        "vision": "vision_encoder",
+        "embed": "embed_tokens",
+        "encoder": "encoder_model",
+        "decoder": "decoder_model",
+        "decoder-past": "decoder_with_past_model",
+    },
+    "sets": {"cpu": "_quantized", "gpu": ""},
+}
+
+
+def nuget(package, inner):
+    """The latest stable version of a NuGet package and one file from it."""
+    versions = json.loads(get(f"https://api.nuget.org/v3-flatcontainer/{package}/index.json"))["versions"]
+    version = [v for v in versions if "-" not in v][-1]
+    pkg = zipfile.ZipFile(io.BytesIO(get(f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{package}.{version}.nupkg")))
+    return version, pkg.read(inner)
+
+
 def get(url, headers=None):
     req = urllib.request.Request(url, headers={"User-Agent": "keepershot-models", **(headers or {})})
     with urllib.request.urlopen(req, timeout=600) as r:
@@ -141,11 +166,43 @@ def main():
     if lic:
         open(os.path.join(OUT, "onnxruntime-LICENSE.txt"), "wb").write(pkg.read(lic))
 
+    # Photo descriptions.
+    d = DESCRIBER
+    src = f"{HF}/{d['onnx']}/resolve/main"
+    sets = {}
+    for set_name, suffix in d["sets"].items():
+        files = {}
+        for role, base in d["roles"].items():
+            name = f"describe-{set_name}-{role}.onnx"
+            size, sha = download(f"{src}/onnx/{base}{suffix}.onnx", os.path.join(OUT, name))
+            files[role] = {"name": name, "url": asset_url(name), "size": size, "sha256": sha}
+            print(f"{name}: {size / 1e6:.1f} MB")
+        sets[set_name] = {"files": files, "bytes": sum(f["size"] for f in files.values())}
+    size, sha = download(f"{src}/tokenizer.json", os.path.join(OUT, "describe-tokenizer.json"))
+    tok = {"name": "describe-tokenizer.json", "url": asset_url("describe-tokenizer.json"), "size": size, "sha256": sha}
+    manifest["describer"] = {"model": d["model"], "licence": "MIT", "tokenizer": tok, "sets": sets}
+
+    # ONNX Runtime with DirectML (graphics cards on Windows) and DirectML itself.
+    dml = {}
+    for package, inner, name in [
+        ("microsoft.ml.onnxruntime.directml", "runtimes/win-x64/native/onnxruntime.dll", "onnxruntime-dml-win-x64.dll"),
+        ("microsoft.ai.directml", "bin/x64-win/DirectML.dll", "DirectML.dll"),
+    ]:
+        v, data = nuget(package, inner)
+        open(os.path.join(OUT, name), "wb").write(data)
+        size, sha = describe(os.path.join(OUT, name))
+        dml[name] = {"version": v, "name": name, "url": asset_url(name), "size": size, "sha256": sha}
+        print(f"{name}: {package} {v}, {size / 1e6:.1f} MB")
+    manifest["runtime"]["win-x64-dml"] = {**dml["onnxruntime-dml-win-x64.dll"], "directml": dml["DirectML.dll"]}
+
     json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"), indent=2)
     lines = [f"# AI packs {TAG}", ""]
     for key, p in manifest["packs"].items():
         lines.append(f"- **{p['name']}** ({p['model']}, Apache-2.0): {p['bytes'] / 1e6:.0f} MB, logit scale {p['logitScale']:.4f}, bias {p['logitBias']:.4f}")
     lines.append(f"- **ONNX Runtime** {version} (MIT)")
+    for k, st in manifest["describer"]["sets"].items():
+        lines.append(f"- **Photo descriptions, {k}** (Florence-2 base, MIT): {st['bytes'] / 1e6:.0f} MB")
+    lines.append(f"- **ONNX Runtime DirectML** {dml['onnxruntime-dml-win-x64.dll']['version']}, **DirectML** {dml['DirectML.dll']['version']} (MIT)")
     open(os.path.join(OUT, "NOTES.md"), "w").write("\n".join(lines) + "\n")
     print(json.dumps(manifest, indent=2))
 
