@@ -20,6 +20,9 @@ on:
       show:
         description: small files to print (inspect), space separated repo:path
         default: ""
+      io:
+        description: ONNX files whose inputs and outputs to print (inspect), space separated repo:path
+        default: ""
 
 permissions:
   contents: write
@@ -37,6 +40,14 @@ jobs:
         run: |
           python scripts/inspect.py ${{ inputs.repos }}
           for f in ${{ inputs.show }}; do echo "## $f"; curl -sL "https://huggingface.co/${f%%:*}/resolve/main/${f#*:}" | head -c 4000; echo; done
+          if [ -n "${{ inputs.io }}" ]; then
+            pip install -q onnx
+            for f in ${{ inputs.io }}; do
+              echo "## io $f"
+              curl -sL -o m.onnx "https://huggingface.co/${f%%:*}/resolve/main/${f#*:}"
+              python -c "import onnx; m=onnx.load('m.onnx', load_external_data=False); d=lambda t: [x.dim_param or x.dim_value for x in t.type.tensor_type.shape.dim]; [print('  in ', i.name, i.type.tensor_type.elem_type, d(i)) for i in m.graph.input]; [print('  out', o.name, o.type.tensor_type.elem_type, d(o)) for o in m.graph.output]"
+            done
+          fi
           for p in microsoft.ml.onnxruntime.directml microsoft.ai.directml; do echo "## nuget $p"; curl -s https://api.nuget.org/v3-flatcontainer/$p/index.json | python -c "import json,sys; v=[x for x in json.load(sys.stdin)['versions'] if '-' not in x]; print(v[-3:])"; done
       - name: Inspect
         if: inputs.mode == 'inspect' && inputs.repos == ''
